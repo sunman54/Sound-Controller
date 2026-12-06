@@ -1,0 +1,55 @@
+[project]
+name = "soundcontroller"
+version = "0.1.0"
+description = "Pure-Python Windows audio device switcher, per-app mixer, and audio router"
+readme = "README.md"
+authors = [
+    { name = "sunman54", email = "m.sunman@yandex.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "comtypes>=1.5.0",
+    "platformdirs>=4.14.9",
+    "psutil>=7.2.2",
+    "pycaw>=20260927",
+    "pydantic>=2.14.4",
+    "pyside6>=6.12.1",
+]
+
+[project.scripts]
+soundcontroller = "soundcontroller.cli:main"
+
+[project.gui-scripts]
+soundcontroller-gui = "soundcontroller.ui.app:run_gui"
+
+[build-system]
+requires = ["uv_build>=0.10.9,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "soundcontroller.infrastructure.windows.*"
+disallow_untyped_calls = false
+disallow_subclassing_any = false
+disable_error_code = ["attr-defined", "assignment"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
