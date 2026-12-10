@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from soundcontroller.domain.enums import AudioFlow, AudioRole
+from soundcontroller.domain.enums import AudioFlow, AudioRole, DeviceKind
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +63,23 @@ class RouteAppCmd:
 
 
 @dataclass(frozen=True, slots=True)
+class GetPeakLevelsCmd:
+    """Read current device and session peak-meter values."""
+
+
+@dataclass(frozen=True, slots=True)
+class GetEngineInfoCmd:
+    """Return diagnostics about the running audio engine."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetKindOverridesCmd:
+    """Replace the device classification override map and re-enumerate."""
+
+    overrides: dict[str, DeviceKind]
+
+
+@dataclass(frozen=True, slots=True)
 class ShutdownCmd:
     """Gracefully stop the audio worker."""
 
@@ -75,5 +92,8 @@ AudioCommand = (
     | SetSessionVolumeCmd
     | SetSessionMuteCmd
     | RouteAppCmd
+    | GetPeakLevelsCmd
+    | GetEngineInfoCmd
+    | SetKindOverridesCmd
     | ShutdownCmd
 )

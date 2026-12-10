@@ -79,3 +79,11 @@ class AudioSnapshot:
     devices: tuple[AudioDevice, ...] = ()
     sessions: tuple[AudioSession, ...] = ()
     default_devices: dict[tuple[AudioFlow, AudioRole], str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class PeakLevels:
+    """Live peak-meter readings keyed by device ID and session instance ID."""
+
+    devices: dict[str, float] = field(default_factory=dict)
+    sessions: dict[str, float] = field(default_factory=dict)

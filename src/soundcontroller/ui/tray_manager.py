@@ -25,12 +25,16 @@ class TrayManager:
         settings: AppSettings,
         *,
         on_quit: Callable[[], None],
+        on_open_settings: Callable[[], None] | None = None,
+        on_apply_profile: Callable[[str], None] | None = None,
     ) -> None:
         self._service = service
         self._flyout = flyout
         self._settings_store = settings_store
         self._settings = settings
         self._on_quit = on_quit
+        self._on_open_settings = on_open_settings
+        self._on_apply_profile = on_apply_profile
 
         self._tray = QSystemTrayIcon(create_tray_icon(muted=False))
         self._tray.setToolTip("SoundController")
@@ -53,20 +57,37 @@ class TrayManager:
             QSystemTrayIcon.ActivationReason.Trigger,
             QSystemTrayIcon.ActivationReason.DoubleClick,
         ):
-            if self._flyout.isVisible():
-                self._flyout.hide()
-            else:
-                self._flyout.show_near_tray(self._tray.geometry())
+            self.toggle_flyout()
+
+    def toggle_flyout(self) -> None:
+        """Show the flyout near the tray, or hide it when already visible."""
+        if self._flyout.isVisible():
+            self._flyout.hide()
+        else:
+            self._flyout.show_near_tray(self._tray.geometry())
 
     def rebuild_menu(self) -> None:
         """Rebuild the quick-switch context menu from the current snapshot."""
         self._menu.clear()
 
         open_act = QAction("Ses Kontrolünü Aç", self._menu)
-        open_act.triggered.connect(
-            lambda: self._flyout.show_near_tray(self._tray.geometry())
-        )
+        open_act.triggered.connect(lambda: self._flyout.show_near_tray(self._tray.geometry()))
         self._menu.addAction(open_act)
+
+        if self._on_open_settings is not None:
+            settings_act = QAction("Ayarlar...", self._menu)
+            settings_act.triggered.connect(self._on_open_settings)
+            self._menu.addAction(settings_act)
+
+        if self._settings.profiles and self._on_apply_profile is not None:
+            profile_menu = self._menu.addMenu("Profiller")
+            for profile in self._settings.profiles:
+                act = QAction(profile.name, profile_menu)
+                act.triggered.connect(
+                    lambda _checked=False, pid=profile.id: self._on_apply_profile(pid)
+                )
+                profile_menu.addAction(act)
+
         self._menu.addSeparator()
 
         snap = self._service.snapshot()
@@ -126,3 +147,12 @@ class TrayManager:
         self._settings_store.save(self._settings)
         if self._flyout.isVisible():
             self._flyout.apply_snapshot(self._service.snapshot())
+
+    def show_message(self, title: str, message: str) -> None:
+        """Show a non-blocking tray balloon for background engine errors."""
+        self._tray.showMessage(
+            title,
+            message,
+            QSystemTrayIcon.MessageIcon.Warning,
+            6000,
+        )

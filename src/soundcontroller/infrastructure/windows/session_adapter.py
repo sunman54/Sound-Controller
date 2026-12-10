@@ -12,11 +12,15 @@ import psutil
 from comtypes import GUID
 from pycaw.api.audiopolicy import IAudioSessionControl2, IAudioSessionManager2
 from pycaw.api.endpointvolume import IAudioMeterInformation
-from pycaw.callbacks import AudioSessionNotification
+from pycaw.callbacks import AudioSessionEvents, AudioSessionNotification
 from pycaw.utils import AudioSession
 
 from soundcontroller.domain.enums import AudioFlow, AudioRole, SessionState
-from soundcontroller.domain.events import DomainEvent
+from soundcontroller.domain.events import (
+    DomainEvent,
+    SessionRemoved,
+    SessionVolumeChanged,
+)
 from soundcontroller.domain.exceptions import ComOperationError, SessionNotFoundError
 from soundcontroller.domain.models import AudioSession as DomainAudioSession
 from soundcontroller.infrastructure.windows.router_adapter import WinRTAudioRouter
@@ -36,6 +40,39 @@ class _SessionNotificationBridge(AudioSessionNotification):
         self._on_created(self._device_id)
 
 
+class _SessionEventsBridge(AudioSessionEvents):
+    """Forwards per-session volume and lifecycle notifications to the worker."""
+
+    def __init__(self, instance_id: str, emit: Callable[[DomainEvent], None]) -> None:
+        super().__init__()
+        self._instance_id = instance_id
+        self._emit = emit
+
+    def on_simple_volume_changed(
+        self,
+        new_volume: float,
+        new_mute: int,
+        event_context: Any,
+    ) -> None:
+        del event_context
+        self._emit(
+            SessionVolumeChanged(
+                instance_id=self._instance_id,
+                volume=float(new_volume),
+                muted=bool(new_mute),
+            )
+        )
+
+    def on_state_changed(self, new_state: str, new_state_id: int) -> None:
+        del new_state
+        if new_state_id == int(SessionState.EXPIRED):
+            self._emit(SessionRemoved(instance_id=self._instance_id))
+
+    def on_session_disconnected(self, disconnect_reason: str, disconnect_reason_id: int) -> None:
+        del disconnect_reason, disconnect_reason_id
+        self._emit(SessionRemoved(instance_id=self._instance_id))
+
+
 class WindowsSessionAdapter:
     """Enumerates and controls application audio sessions across all active render devices."""
 
@@ -51,6 +88,8 @@ class WindowsSessionAdapter:
         self._proc_cache: dict[int, tuple[str, str]] = {}
         self._session_managers: dict[str, tuple[Any, _SessionNotificationBridge]] = {}
         self._active_simple_volumes: dict[str, Any] = {}
+        self._active_meters: dict[str, Any] = {}
+        self._session_events: dict[str, tuple[Any, _SessionEventsBridge]] = {}
 
     def _resolve_process(self, pid: int) -> tuple[str, str]:
         if pid <= 0:
@@ -72,12 +111,38 @@ class WindowsSessionAdapter:
             return ("", "")
 
     def stop_notifications(self) -> None:
-        """Unregister all IAudioSessionNotification listeners."""
+        """Unregister all session creation and per-session event listeners."""
         for mgr, cb in self._session_managers.values():
             with contextlib.suppress(comtypes.COMError):
                 mgr.UnregisterSessionNotification(cb)
         self._session_managers.clear()
+        self._clear_session_events()
         self._active_simple_volumes.clear()
+        self._active_meters.clear()
+
+    def _clear_session_events(self) -> None:
+        for ctl, cb in self._session_events.values():
+            with contextlib.suppress(comtypes.COMError):
+                ctl.UnregisterAudioSessionNotification(cb)
+        self._session_events.clear()
+
+    def _sync_session_event(self, instance_id: str, ctl2: Any) -> None:
+        if instance_id in self._session_events:
+            return
+        try:
+            cb = _SessionEventsBridge(instance_id, self._emit)
+            ctl2.RegisterAudioSessionNotification(cb)
+            self._session_events[instance_id] = (ctl2, cb)
+        except comtypes.COMError:
+            pass
+
+    def get_peaks(self) -> dict[str, float]:
+        """Return live peak values for all known session instances."""
+        peaks: dict[str, float] = {}
+        for instance_id, meter in self._active_meters.items():
+            with contextlib.suppress(comtypes.COMError):
+                peaks[instance_id] = float(meter.GetPeakValue())
+        return peaks
 
     def _sync_session_notifications(self, active_render_devices: Mapping[str, Any]) -> None:
         if self._on_created_trigger is None:
@@ -114,6 +179,8 @@ class WindowsSessionAdapter:
 
         sessions: list[DomainAudioSession] = []
         new_volumes: dict[str, Any] = {}
+        new_meters: dict[str, Any] = {}
+        current_instances: set[str] = set()
         seen_pids: set[int] = set()
         persisted_by_pid: dict[int, str | None] = {}
 
@@ -155,18 +222,27 @@ class WindowsSessionAdapter:
 
                     proc_name, exe_path = self._resolve_process(pid)
 
-                    sv = psess.SimpleAudioVolume
-                    volume = float(sv.GetMasterVolume()) if sv is not None else 1.0
-                    muted = bool(sv.GetMute()) if sv is not None else False
-                    if sv is not None:
-                        new_volumes[instance_id] = sv
+                    volume = 1.0
+                    muted = False
+                    try:
+                        sv = psess.SimpleAudioVolume
+                        if sv is not None:
+                            volume = float(sv.GetMasterVolume())
+                            muted = bool(sv.GetMute())
+                            new_volumes[instance_id] = sv
+                    except comtypes.COMError:
+                        pass
 
                     peak = 0.0
                     try:
                         meter = ctl2.QueryInterface(IAudioMeterInformation)
                         peak = float(meter.GetPeakValue())
+                        new_meters[instance_id] = meter
                     except comtypes.COMError:
                         pass
+
+                    current_instances.add(instance_id)
+                    self._sync_session_event(instance_id, ctl2)
 
                     try:
                         state = SessionState(int(psess.State))
@@ -205,6 +281,13 @@ class WindowsSessionAdapter:
                     continue
 
         self._active_simple_volumes = new_volumes
+        self._active_meters = new_meters
+
+        for instance_id in [i for i in self._session_events if i not in current_instances]:
+            ctl, cb = self._session_events.pop(instance_id)
+            with contextlib.suppress(comtypes.COMError):
+                ctl.UnregisterAudioSessionNotification(cb)
+
         # Prune dead PIDs from process cache
         self._proc_cache = {p: v for p, v in self._proc_cache.items() if p in seen_pids}
         return sessions

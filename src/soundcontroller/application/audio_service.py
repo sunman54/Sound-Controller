@@ -10,10 +10,13 @@ from typing import Any, Protocol
 from soundcontroller.application.state_store import AudioStateStore
 from soundcontroller.domain.commands import (
     AudioCommand,
+    GetEngineInfoCmd,
+    GetPeakLevelsCmd,
     RefreshSnapshotCmd,
     RouteAppCmd,
     SetDeviceMuteCmd,
     SetDeviceVolumeCmd,
+    SetKindOverridesCmd,
     SetSessionMuteCmd,
     SetSessionVolumeCmd,
     SwitchDefaultDeviceCmd,
@@ -21,7 +24,7 @@ from soundcontroller.domain.commands import (
 from soundcontroller.domain.enums import AudioFlow, AudioRole, DeviceKind
 from soundcontroller.domain.events import DomainEvent
 from soundcontroller.domain.exceptions import DeviceNotFoundError, SessionNotFoundError
-from soundcontroller.domain.models import AudioDevice, AudioSession, AudioSnapshot
+from soundcontroller.domain.models import AudioDevice, AudioSession, AudioSnapshot, PeakLevels
 
 logger = logging.getLogger("soundcontroller.application.service")
 
@@ -84,6 +87,20 @@ class AudioService:
     def snapshot(self) -> AudioSnapshot:
         """Return the current cached AudioSnapshot."""
         return self._store.get_snapshot()
+
+    def get_peaks(self, timeout: float = 2.0) -> PeakLevels:
+        """Read live peak-meter values from the audio engine."""
+        result = self._backend.execute(GetPeakLevelsCmd(), timeout=timeout)
+        return result if isinstance(result, PeakLevels) else PeakLevels()
+
+    def engine_info(self) -> dict[str, object]:
+        """Return diagnostics reported by the audio engine."""
+        result = self._backend.execute(GetEngineInfoCmd())
+        return result if isinstance(result, dict) else {}
+
+    def set_kind_overrides(self, overrides: dict[str, DeviceKind]) -> None:
+        """Apply device classification overrides and refresh the snapshot."""
+        self._backend.execute(SetKindOverridesCmd(overrides=dict(overrides)))
 
     def list_devices(
         self,
@@ -154,9 +171,7 @@ class AudioService:
         sessions = self.resolve_sessions(app_query)
         scalar = max(0.0, min(1.0, volume_percent / 100.0))
         for sess in sessions:
-            self._backend.execute(
-                SetSessionVolumeCmd(instance_id=sess.instance_id, volume=scalar)
-            )
+            self._backend.execute(SetSessionVolumeCmd(instance_id=sess.instance_id, volume=scalar))
         return sessions
 
     def set_app_mute(self, app_query: str, muted: bool) -> list[AudioSession]:

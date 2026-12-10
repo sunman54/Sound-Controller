@@ -11,7 +11,7 @@ from soundcontroller.domain.enums import DeviceKind
 def test_settings_load_defaults_when_missing(tmp_path: Path) -> None:
     store = SettingsStore(tmp_path / "settings.json")
     cfg = store.load()
-    assert cfg.schema_version == 1
+    assert cfg.schema_version == 2
     assert cfg.show_virtual_devices is True
     assert cfg.hidden_device_ids == set()
 

@@ -61,9 +61,7 @@ class AudioStateStore:
                     )
                     for d in self._snapshot.devices
                 )
-                self._snapshot = replace(
-                    self._snapshot, devices=devices, default_devices=defaults
-                )
+                self._snapshot = replace(self._snapshot, devices=devices, default_devices=defaults)
                 return
 
             if isinstance(event, SessionVolumeChanged):
@@ -107,11 +105,7 @@ class AudioStateStore:
     def list_sessions(self, *, include_system: bool = False) -> list[AudioSession]:
         """Return active/inactive sessions, optionally including System Sounds."""
         with self._lock:
-            return [
-                s
-                for s in self._snapshot.sessions
-                if include_system or not s.is_system_sounds
-            ]
+            return [s for s in self._snapshot.sessions if include_system or not s.is_system_sounds]
 
     def find_device(
         self,
@@ -151,11 +145,7 @@ class AudioStateStore:
         if by_instance:
             return by_instance
 
-        return [
-            s
-            for s in sessions
-            if q in s.process_name.lower() or q in s.label.lower()
-        ]
+        return [s for s in sessions if q in s.process_name.lower() or q in s.label.lower()]
 
     def get_default_device(
         self,

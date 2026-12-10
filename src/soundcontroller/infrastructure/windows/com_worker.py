@@ -12,10 +12,13 @@ from typing import Any
 
 from soundcontroller.domain.commands import (
     AudioCommand,
+    GetEngineInfoCmd,
+    GetPeakLevelsCmd,
     RefreshSnapshotCmd,
     RouteAppCmd,
     SetDeviceMuteCmd,
     SetDeviceVolumeCmd,
+    SetKindOverridesCmd,
     SetSessionMuteCmd,
     SetSessionVolumeCmd,
     ShutdownCmd,
@@ -29,9 +32,11 @@ from soundcontroller.domain.events import (
     DeviceStateChanged,
     DomainEvent,
     EngineError,
+    SessionCreated,
+    SessionRemoved,
     SnapshotUpdated,
 )
-from soundcontroller.domain.models import AudioSnapshot
+from soundcontroller.domain.models import AudioSnapshot, PeakLevels
 from soundcontroller.infrastructure.windows.com_helpers import (
     co_initialize_mta,
     co_uninitialize,
@@ -69,6 +74,7 @@ class ComAudioWorker:
         self._router: WinRTAudioRouter | None = None
         self._raw_active_devices: dict[str, Any] = {}
         self._pending_refresh = False
+        self._refresh_lock = threading.Lock()
 
     def start(self, timeout: float = 10.0) -> None:
         """Start the COM worker thread and wait until the initial snapshot is ready."""
@@ -114,7 +120,14 @@ class ComAudioWorker:
             self._on_event(event)
             if isinstance(
                 event,
-                (DeviceAdded, DeviceRemoved, DeviceStateChanged, DefaultDeviceChanged),
+                (
+                    DeviceAdded,
+                    DeviceRemoved,
+                    DeviceStateChanged,
+                    DefaultDeviceChanged,
+                    SessionCreated,
+                    SessionRemoved,
+                ),
             ):
                 self._schedule_refresh()
         except Exception as exc:
@@ -124,9 +137,11 @@ class ComAudioWorker:
         self._schedule_refresh()
 
     def _schedule_refresh(self) -> None:
-        if not self._pending_refresh and not self._stop_requested.is_set():
+        with self._refresh_lock:
+            if self._pending_refresh or self._stop_requested.is_set():
+                return
             self._pending_refresh = True
-            self._queue.put((RefreshSnapshotCmd(), None))
+        self._queue.put((RefreshSnapshotCmd(), None))
 
     def _run(self) -> None:
         did_init = False
@@ -187,7 +202,8 @@ class ComAudioWorker:
     def _refresh_snapshot(self) -> AudioSnapshot:
         assert self._device_adapter is not None
         assert self._session_adapter is not None
-        self._pending_refresh = False
+        with self._refresh_lock:
+            self._pending_refresh = False
 
         devices, defaults, raw_active = self._device_adapter.list_devices(
             include_inactive=False,
@@ -244,9 +260,25 @@ class ComAudioWorker:
             return None
 
         if isinstance(cmd, RouteAppCmd):
-            self._router.set_persisted_endpoint(
-                cmd.pid, cmd.flow, cmd.target_device_id, cmd.roles
-            )
+            self._router.set_persisted_endpoint(cmd.pid, cmd.flow, cmd.target_device_id, cmd.roles)
+            snapshot = self._refresh_snapshot()
+            self._on_event(SnapshotUpdated(snapshot=snapshot))
+            return snapshot
+
+        if isinstance(cmd, GetPeakLevelsCmd):
+            device_peaks = self._device_adapter.get_peaks(self._raw_active_devices)
+            session_peaks = self._session_adapter.get_peaks()
+            return PeakLevels(devices=device_peaks, sessions=session_peaks)
+
+        if isinstance(cmd, GetEngineInfoCmd):
+            return {
+                "router_supported": self._router.is_supported,
+                "worker_thread": threading.current_thread().name,
+                "device_count": len(self._raw_active_devices),
+            }
+
+        if isinstance(cmd, SetKindOverridesCmd):
+            self._device_adapter.set_kind_overrides(cmd.overrides)
             snapshot = self._refresh_snapshot()
             self._on_event(SnapshotUpdated(snapshot=snapshot))
             return snapshot

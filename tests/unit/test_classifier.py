@@ -19,19 +19,14 @@ def test_classify_physical_usb_and_hdaudio() -> None:
 
 def test_classify_virtual_vendors() -> None:
     assert (
-        classify_device("Speakers (NVIDIA Broadcast)", enumerator_name="ROOT")
+        classify_device("Speakers (NVIDIA Broadcast)", enumerator_name="ROOT") == DeviceKind.VIRTUAL
+    )
+    assert (
+        classify_device("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", enumerator_name="ROOT")
         == DeviceKind.VIRTUAL
     )
     assert (
-        classify_device(
-            "VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)", enumerator_name="ROOT"
-        )
-        == DeviceKind.VIRTUAL
-    )
-    assert (
-        classify_device(
-            "AI Noise-Canceling Speaker (ASUS Utility)", enumerator_name="ROOT"
-        )
+        classify_device("AI Noise-Canceling Speaker (ASUS Utility)", enumerator_name="ROOT")
         == DeviceKind.VIRTUAL
     )
     assert (
@@ -41,13 +36,9 @@ def test_classify_virtual_vendors() -> None:
 
 
 def test_classify_bluetooth() -> None:
+    assert classify_device("WH-1000XM5 Stereo", enumerator_name="BTHENUM") == DeviceKind.BLUETOOTH
     assert (
-        classify_device("WH-1000XM5 Stereo", enumerator_name="BTHENUM")
-        == DeviceKind.BLUETOOTH
-    )
-    assert (
-        classify_device("Bluetooth Hands-Free Audio", enumerator_name="SWD")
-        == DeviceKind.BLUETOOTH
+        classify_device("Bluetooth Hands-Free Audio", enumerator_name="SWD") == DeviceKind.BLUETOOTH
     )
 
 

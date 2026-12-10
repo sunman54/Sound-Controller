@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from soundcontroller.domain.models import AudioDevice, AudioSession
+from soundcontroller.ui.widgets.peak_meter import PeakMeter
 
 
 class SessionRow(QFrame):
@@ -110,6 +111,10 @@ class SessionRow(QFrame):
 
         root.addLayout(bottom)
 
+        self._peak = PeakMeter()
+        self._peak.set_level(session.peak)
+        root.addWidget(self._peak)
+
     def _populate_routes(
         self,
         render_devices: list[AudioDevice],
@@ -148,7 +153,9 @@ class SessionRow(QFrame):
 
     def _handle_slider_change(self, value: int) -> None:
         self._pct_lbl.setText(f"{value}%")
-        self._on_volume_change(self.instance_id, value)
+        # While dragging, only push the value on release to avoid COM echo storms.
+        if not self._dragging:
+            self._on_volume_change(self.instance_id, value)
 
     def _handle_mute_click(self, checked: bool) -> None:
         self._mute_btn.setText("Sessiz" if checked else "Ses")
@@ -165,3 +172,7 @@ class SessionRow(QFrame):
         self._mute_btn.setChecked(muted)
         self._mute_btn.setText("Sessiz" if muted else "Ses")
         self._mute_btn.blockSignals(False)
+
+    def update_peak(self, level: float) -> None:
+        """Update the live peak meter for this session."""
+        self._peak.set_level(level)

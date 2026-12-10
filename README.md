@@ -3,6 +3,13 @@
 > [!NOTE]
 > Bu mimari doküman, mevcut çalışma ortamı (`Windows 11 — Microsoft Windows NT 10.0.26300.0`, `uv 0.10.9`, boş proje dizini `d:\Code\SoundController`) ve **mümkün olduğunca yalnızca Python kullanma** kısıtı esas alınarak hazırlanmıştır.
 
+> [!TIP]
+> **Uygulama tamamlandı.** Aşağıdaki Faz 0–4 kapsamındaki bileşenler hayata geçirildi:
+> CLI, sistem tepsisi + 3 sekmeli Flyout, cihaz/uygulama ses kontrolü, per-app yönlendirme,
+> profiller, otomatik kurallar, global kısayollar, canlı peak meter, yönetim/teşhis penceresi,
+> Windows başlangıcında çalışma ve PyInstaller derleme betiği. Kurulum ve kullanım için
+> [bölüm 8](#8-kurulum-ve-kullanım) ve [bölüm 9](#9-test-ve-derleme)'a bakın.
+
 ---
 
 ## 1. Gereksinim Analizi ve Teknik Fizibilite
@@ -32,7 +39,7 @@ Windows işletim sisteminde ses yönetimi üç farklı API yüzeyine bölünmü�
 
 ## 2. Önerilen Teknoloji Yığını (Pure Python Stack)
 
-- **Python & Bağımlılık Yönetimi:** Python `>=3.12`, paket/ortam yönetimi için sistemde kurulu olan **`uv`** (`pyproject.toml` + `uv.lock`).
+- **Python & Bağımlılık Yönetimi:** Python `>=3.11`, paket/ortam yönetimi için sistemde kurulu olan **`uv`** (`pyproject.toml` + `uv.lock`).
 - **Windows Ses & Sistem Katmanı:**
   - `pycaw` & `comtypes`: Core Audio API kontrolü ve COM olay dinleyicileri.
   - `ctypes` (standart kütüphane): `IPolicyConfig`, `AudioPolicyConfig` (WinRT aktivasyonu), PnP/ikon/process metadata okuma, Win32 `RegisterHotKey` ve tek-örnek Mutex.
@@ -286,8 +293,110 @@ Windows'ta sanal aygıtlar genellikle şu özelliklerden ayırt edilebilir:
 
 ---
 
-## 7. Sonraki Adım
+## 7. Gerçekleme Durumu (Faz 0–4)
 
-Bu plan onaylandığında ilk somut adım olarak **Faz 0** başlatılacaktır:
-1. `uv` ile Python proje iskeletinin oluşturulması (`pyproject.toml`).
-2. Bilgisayarınızdaki mevcut fiziksel/sanal aygıtlarla **uygulama bazlı çıkış yönlendirme (`AudioPolicyConfig`) ve varsayılan cihaz değiştirme (`IPolicyConfig`) Spike betiğinin** yazılıp canlı ortamda doğrulanması.
+| Alan | Durum | Konum |
+| :--- | :--- | :--- |
+| Faz 0 spike (cihaz listesi, `IPolicyConfig`, `AudioPolicyConfig`) | ✅ | `scripts/spike_windows_audio.py` |
+| Domain modelleri, olaylar, komutlar, sınıflandırıcı | ✅ | `src/soundcontroller/domain/` |
+| Dedike MTA COM worker, hot-plug ve oturum olayları | ✅ | `infrastructure/windows/com_worker.py`, `*_adapter.py` |
+| CLI (cihaz, oturum, geçiş, ses, mute, yönlendirme, izleme) | ✅ | `src/soundcontroller/cli.py` |
+| Sistem tepsisi + 3 sekmeli Flyout, canlı peak meter | ✅ | `ui/tray_manager.py`, `ui/flyout_window.py`, `ui/widgets/peak_meter.py` |
+| Profiller (kaydet/uygula/düzenle/sil) | ✅ | `application/profile_service.py`, `ui/main_window.py` |
+| Otomatik kurallar (uygulama açılışı / cihaz bağlanması) | ✅ | `application/rule_engine.py` |
+| Global kısayollar (Win32 `RegisterHotKey`) | ✅ | `infrastructure/windows/hotkey_adapter.py` |
+| Yönetim/teşhis penceresi, cihaz gizleme/alias/tür override | ✅ | `ui/main_window.py` |
+| Windows başlangıcında çalışma (`HKCU\...\Run`) | ✅ | `infrastructure/windows/startup.py` |
+| Uygulama/tray ikonları ve `.exe` derleme betiği | ✅ | `assets/icons/`, `build.bat` |
+
+## 8. Kurulum ve Kullanım
+
+```powershell
+# Bağımlılıkları kur
+uv sync
+
+# Arayüzü (sistem tepsisi) başlat
+uv run soundcontroller
+# veya
+uv run soundcontroller-gui
+
+# Arayüzsüz kullanım
+uv run soundcontroller devices
+uv run soundcontroller sessions --all
+uv run soundcontroller switch "Headphones" --role default
+uv run soundcontroller volume "Speakers" 40
+uv run soundcontroller mute "Microphone" --unmute
+uv run soundcontroller app-volume chrome 30
+uv run soundcontroller route "spotify" "VoiceMeeter Aux"
+uv run soundcontroller route "spotify" default
+uv run soundcontroller watch
+```
+
+### Arayüz
+
+- **Tepsi simgesine tıklama:** Flyout'u açar/kapatır.
+- **Flyout sekmeleri:** Ana Ses Çıkışı, Ana Ses Girişi, Uygulamalar. Uygulama kartlarından
+  çıkış cihazı seçilebilir, ses/mute ayarlanabilir ve "Sıfırla" ile sistem varsayılanına dönülür.
+- **Tepsi menüsü → Ayarlar:** Cihaz gizleme, takma ad, favori, fiziksel/sanal tür düzeltmesi;
+  profil ve kural editörü; kısayol atama; teşhis/log ekranı.
+- **Tepsi menüsü → Profiller:** Kayıtlı profili tek tıkla uygular.
+
+### Global kısayollar
+
+Kısayollar **Ayarlar → Kısayollar** sekmesinden atanır. Biçim: `Ctrl+Alt+F11`, `Ctrl+Shift+M`,
+`Win+Alt+Q`. Değiştirici tuş (Ctrl/Alt/Shift/Win) zorunludur. Varsayılanlar:
+
+| Eylem | Varsayılan |
+| :--- | :--- |
+| Çıkış cihazını sırayla değiştir | `Ctrl+Alt+F11` |
+| Çıkışı sessize al/aç | `Ctrl+Alt+F10` |
+| Mikrofonu sessize al/aç | `Ctrl+Alt+F9` |
+
+Çıkış döngüsü, favori olarak işaretlenen çıkış aygıtlarını sırayla gezer. Favori yoksa tüm
+görünür çıkış aygıtları kullanılır.
+
+### Otomatik kurallar
+
+- **Uygulama açıldığında:** eşleşen uygulama (süreç adı, pencere adı veya exe yolu) yeni bir
+  ses oturumu açtığında belirtilen çıkışa yönlendirilir. Hedef "Sistem Varsayılanı" ise
+  kalıcı yönlendirme temizlenir.
+- **Cihaz bağlandığında:** eşleşen cihaz aktif olduğunda varsayılan çıkış yapılır.
+
+### Profiller
+
+"Profiller → Mevcut Durumdan Kaydet" o anki varsayılan çıkış/giriş aygıtlarını, tüm aktif cihaz
+ses seviyelerini ve mevcut uygulama yönlendirmelerini tek profilde toplar. Profil uygulanırken
+tek tek başarısız olan adımlar uyarı olarak listelenir, kalan adımlar uygulanmaya devam eder.
+
+## 9. Test ve Derleme
+
+```powershell
+# Lint, tip kontrolü ve testler
+uv run ruff check src tests scripts
+uv run ruff format --check src tests scripts
+uv run mypy src
+uv run pytest -q
+
+# Tek dosya .exe (PyInstaller'ı gerekirse otomatik ekler)
+build.bat
+
+# Klasör çıktısı (daha hızlı açılış)
+build.bat --onedir
+```
+
+> [!NOTE]
+> Entegrasyon testi (`tests/integration/test_windows_smoke.py`) gerçek Windows ses altyapısını
+> kullanır; varsayılan iletişim cihazını geçici olarak değiştirip test sonunda geri yükler.
+> Per-app yönlendirme desteklenmeyen Windows derlemelerinde uygulama anlamlı hata gösterir ve
+> Windows'un uygulama bazlı ses ayarları sayfası Ayarlar → Teşhis ekranından açılabilir.
+
+## 10. Bilinen Sınırlar
+
+- Per-app yönlendirme belgelenmemiş `Windows.Media.Internal.AudioPolicyConfig` arayüzüne
+  dayanır; ileride bir Windows güncellemesi vtable düzenini değiştirirse `router_adapter.py`
+  içindeki sürüm adaptörünün güncellenmesi gerekir.
+- Uygulama oturumları şu an her ses oturumu için ayrı kart gösterir; aynı uygulamanın çoklu
+  oturumlarını tek karta indiren gruplama opsiyonu `group_app_sessions` ayarı olarak korunmuştur
+  ancak arayüzde henüz birleştirme uygulanmaz.
+- Yönetici gerektiren korumalı süreçlere (bazı anti-cheat/UWP uygulamaları) yönlendirme
+  Windows tarafından reddedilebilir; bu durumda hata bildirilir.

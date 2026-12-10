@@ -15,7 +15,7 @@ from soundcontroller.domain.exceptions import (
     SessionNotFoundError,
     SoundControllerError,
 )
-from soundcontroller.domain.models import AudioDevice, AudioSession, AudioSnapshot
+from soundcontroller.domain.models import AudioDevice, AudioSession, AudioSnapshot, PeakLevels
 
 __all__ = [
     "AudioDevice",
@@ -23,6 +23,7 @@ __all__ = [
     "AudioRole",
     "AudioSession",
     "AudioSnapshot",
+    "PeakLevels",
     "ComOperationError",
     "DeviceKind",
     "DeviceNotFoundError",

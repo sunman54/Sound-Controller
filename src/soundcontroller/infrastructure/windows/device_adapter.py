@@ -58,9 +58,7 @@ class _NotificationClient(MMNotificationClient):
     def on_device_removed(self, removed_device_id: str) -> None:
         self._emit(DeviceRemoved(device_id=removed_device_id))
 
-    def on_device_state_changed(
-        self, device_id: str, new_state: str, new_state_id: int
-    ) -> None:
+    def on_device_state_changed(self, device_id: str, new_state: str, new_state_id: int) -> None:
         try:
             state = DeviceState(new_state_id)
         except ValueError:
@@ -123,6 +121,10 @@ class WindowsDeviceAdapter:
         self._notif_client: _NotificationClient | None = None
         # Keep strong references to active endpoint volume & callback pairs
         self._vol_callbacks: dict[str, tuple[Any, _VolumeCallback]] = {}
+
+    def set_kind_overrides(self, overrides: Mapping[str, DeviceKind]) -> None:
+        """Replace user classification overrides used on the next enumeration."""
+        self._kind_overrides = dict(overrides)
 
     def _get_enumerator(self) -> Any:
         if self._enumerator is None:
@@ -198,9 +200,7 @@ class WindowsDeviceAdapter:
     ) -> tuple[list[AudioDevice], dict[tuple[AudioFlow, AudioRole], str], dict[str, Any]]:
         """Enumerate devices, returning (devices, defaults, raw_active_immdevices)."""
         defaults = self.get_default_devices()
-        state_mask = (
-            DEVICE_STATE.MASK_ALL.value if include_inactive else DEVICE_STATE.ACTIVE.value
-        )
+        state_mask = DEVICE_STATE.MASK_ALL.value if include_inactive else DEVICE_STATE.ACTIVE.value
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -239,9 +239,7 @@ class WindowsDeviceAdapter:
                 state = DeviceState.ACTIVE
 
             roles = frozenset(
-                role
-                for (f, role), d_id in defaults.items()
-                if f == flow and d_id == dev_id
+                role for (f, role), d_id in defaults.items() if f == flow and d_id == dev_id
             )
 
             volume = 1.0
@@ -325,9 +323,7 @@ class WindowsDeviceAdapter:
         peaks: dict[str, float] = {}
         for dev_id, raw_dev in raw_active.items():
             try:
-                m_iface = raw_dev.Activate(
-                    IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None
-                )
+                m_iface = raw_dev.Activate(IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None)
                 meter = m_iface.QueryInterface(IAudioMeterInformation)
                 peaks[dev_id] = float(meter.GetPeakValue())
             except comtypes.COMError:

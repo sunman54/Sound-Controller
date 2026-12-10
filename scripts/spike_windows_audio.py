@@ -149,9 +149,7 @@ def inspect_devices_and_sessions() -> None:
         # Enumerate sessions on active Render devices
         if flow_val == EDataFlow.eRender.value:
             try:
-                mgr_ptr = dev._dev.Activate(
-                    IAudioSessionManager2._iid_, comtypes.CLSCTX_ALL, None
-                )
+                mgr_ptr = dev._dev.Activate(IAudioSessionManager2._iid_, comtypes.CLSCTX_ALL, None)
                 mgr = mgr_ptr.QueryInterface(IAudioSessionManager2)
                 session_enum = mgr.GetSessionEnumerator()
                 count = session_enum.GetCount()
@@ -183,9 +181,7 @@ def probe_policy_config() -> None:
     print("\n=== POLICY CONFIG PROBE (Default Device Switching) ===")
     for cls in (IPolicyConfig, IPolicyConfigVista):
         try:
-            obj = comtypes.CoCreateInstance(
-                CLSID_CPolicyConfigClient, cls, comtypes.CLSCTX_ALL
-            )
+            obj = comtypes.CoCreateInstance(CLSID_CPolicyConfigClient, cls, comtypes.CLSCTX_ALL)
             print(f"  OK: {cls.__name__} instantiated ({obj})")
         except (OSError, comtypes.COMError) as exc:
             print(f"  FAIL: {cls.__name__} -> {exc}")

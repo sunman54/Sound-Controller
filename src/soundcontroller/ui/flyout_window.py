@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
-from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QCursor, QGuiApplication, QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTabWidget,
@@ -20,10 +22,13 @@ from PySide6.QtWidgets import (
 from soundcontroller.application.audio_service import AudioService
 from soundcontroller.application.settings_store import AppSettings, SettingsStore
 from soundcontroller.domain.enums import AudioFlow, AudioRole, DeviceKind
+from soundcontroller.domain.exceptions import SoundControllerError
 from soundcontroller.domain.models import AudioDevice, AudioSession, AudioSnapshot
 from soundcontroller.ui.icon_cache import AppIconCache
 from soundcontroller.ui.widgets.device_row import DeviceRow
 from soundcontroller.ui.widgets.session_row import SessionRow
+
+logger = logging.getLogger("soundcontroller.ui.flyout")
 
 
 def _make_scroll_tab() -> tuple[QScrollArea, QVBoxLayout]:
@@ -70,6 +75,11 @@ class FlyoutWindow(QWidget):
 
         self._device_rows: dict[str, DeviceRow] = {}
         self._session_rows: dict[str, SessionRow] = {}
+
+        self._peak_timer = QTimer(self)
+        self._peak_timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._peak_timer.setInterval(settings.peak_meter_interval_ms)
+        self._peak_timer.timeout.connect(self._poll_peaks)
 
         self.setObjectName("FlyoutRoot")
         self.setWindowFlags(
@@ -140,8 +150,17 @@ class FlyoutWindow(QWidget):
         self.apply_snapshot(self._service.snapshot())
 
     def _handle_refresh(self) -> None:
-        snap = self._service.refresh()
+        try:
+            snap = self._service.refresh()
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=True)
+            return
         self.apply_snapshot(snap)
+
+    def _handle_error(self, exc: Exception, *, dialog: bool) -> None:
+        logger.warning("Audio action failed: %s", exc)
+        if dialog and self.isVisible():
+            QMessageBox.warning(self, "Ses işlemi başarısız", str(exc))
 
     def show_near_tray(self, tray_geometry: QRect | None = None) -> None:
         """Position the flyout above the taskbar and show it."""
@@ -172,6 +191,43 @@ class FlyoutWindow(QWidget):
             if active_popup is None:
                 self.hide()
         return super().event(event)
+
+    def refresh_settings(self) -> None:
+        """Apply changed presentation settings (peak meter interval/enabled)."""
+        self._peak_timer.setInterval(self._settings.peak_meter_interval_ms)
+        if self.isVisible():
+            if self._settings.peak_meter_enabled:
+                self._peak_timer.start()
+            else:
+                self._peak_timer.stop()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._settings.peak_meter_enabled:
+            self._peak_timer.setInterval(self._settings.peak_meter_interval_ms)
+            self._peak_timer.start()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        self._peak_timer.stop()
+        super().hideEvent(event)
+
+    def _poll_peaks(self) -> None:
+        if not self._settings.peak_meter_enabled or not self.isVisible():
+            self._peak_timer.stop()
+            return
+        try:
+            levels = self._service.get_peaks()
+        except Exception as exc:
+            logger.debug("Peak polling failed: %s", exc)
+            return
+        for device_id, level in levels.devices.items():
+            row = self._device_rows.get(device_id)
+            if row is not None:
+                row.update_peak(level)
+        for instance_id, level in levels.sessions.items():
+            srow = self._session_rows.get(instance_id)
+            if srow is not None:
+                srow.update_peak(level)
 
     def _filter_devices(self, devices: list[AudioDevice]) -> list[AudioDevice]:
         result: list[AudioDevice] = []
@@ -248,9 +304,7 @@ class FlyoutWindow(QWidget):
             on_mute_toggle=self._on_device_mute,
         )
 
-    def _make_session_row(
-        self, sess: AudioSession, all_render: list[AudioDevice]
-    ) -> SessionRow:
+    def _make_session_row(self, sess: AudioSession, all_render: list[AudioDevice]) -> SessionRow:
         icon = self._icon_cache.get_icon(sess.executable_path)
         return SessionRow(
             session=sess,
@@ -281,29 +335,51 @@ class FlyoutWindow(QWidget):
             if self._settings.switch_all_roles
             else (AudioRole.CONSOLE, AudioRole.MULTIMEDIA)
         )
-        self._service.switch_default_device(device_id, roles=roles)
+        try:
+            self._service.switch_default_device(device_id, roles=roles)
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=True)
 
     def _on_device_volume(self, device_id: str, percent: int) -> None:
-        self._service.set_device_volume(device_id, float(percent))
+        try:
+            self._service.set_device_volume(device_id, float(percent))
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=False)
 
     def _on_device_mute(self, device_id: str, muted: bool) -> None:
-        self._service.set_device_mute(device_id, muted)
+        try:
+            self._service.set_device_mute(device_id, muted)
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=False)
 
     def _on_session_volume(self, instance_id: str, percent: int) -> None:
-        self._service.set_app_volume(instance_id, float(percent))
+        try:
+            self._service.set_app_volume(instance_id, float(percent))
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=False)
 
     def _on_session_mute(self, instance_id: str, muted: bool) -> None:
-        self._service.set_app_mute(instance_id, muted)
+        try:
+            self._service.set_app_mute(instance_id, muted)
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=False)
 
     def _on_route_app(self, pid: int, target_device_id: str | None) -> None:
-        self._service.route_app(str(pid), target_device_id or "default")
+        try:
+            self._service.route_app(str(pid), target_device_id or "default")
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=True)
 
     def _on_reset_app(self, pid: int, instance_id: str) -> None:
-        self._service.set_app_mute(instance_id, False)
-        self._service.set_app_volume(instance_id, 100.0)
-        if pid > 0:
-            self._service.route_app(str(pid), "default")
+        try:
+            self._service.set_app_mute(instance_id, False)
+            self._service.set_app_volume(instance_id, 100.0)
+            if pid > 0:
+                self._service.route_app(str(pid), "default")
+        except SoundControllerError as exc:
+            self._handle_error(exc, dialog=True)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._peak_timer.stop()
         event.ignore()
         self.hide()

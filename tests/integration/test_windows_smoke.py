@@ -20,6 +20,13 @@ def test_live_worker_snapshot_and_safe_switch_roundtrip() -> None:
         devices = service.list_devices()
         assert len(devices) > 0
 
+        peaks = service.get_peaks()
+        assert isinstance(peaks.devices, dict)
+        assert isinstance(peaks.sessions, dict)
+
+        info = service.engine_info()
+        assert info.get("worker_thread") == "SoundController-COM-Worker"
+
         render_devices = service.list_devices(flow=AudioFlow.RENDER)
         if len(render_devices) >= 2:
             snap = service.snapshot()
@@ -28,9 +35,7 @@ def test_live_worker_snapshot_and_safe_switch_roundtrip() -> None:
                 other = next((d for d in render_devices if d.id != original_id), None)
                 if other is not None:
                     try:
-                        service.switch_default_device(
-                            other.id, roles=(AudioRole.COMMUNICATIONS,)
-                        )
+                        service.switch_default_device(other.id, roles=(AudioRole.COMMUNICATIONS,))
                         updated = service.snapshot()
                         assert (
                             updated.default_devices.get(
